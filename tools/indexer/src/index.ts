@@ -31,6 +31,7 @@ import { loadConfig } from "./config.js";
 import { ComplianceDb } from "./db.js";
 import { HealthServer } from "./health.js";
 import { Indexer } from "./indexer.js";
+import { createLogger } from "./logger.js";
 import { runQuery } from "./query.js";
 import { SorobanRpc } from "./rpc.js";
 
@@ -91,6 +92,7 @@ async function main(): Promise<void> {
   }
 
   const config = loadConfig();
+  const logger = createLogger({ json: config.logJson });
   const db = await ComplianceDb.open(config.dbPath);
 
   // Start the health/metrics HTTP server if HEALTH_PORT is configured.
@@ -108,7 +110,7 @@ async function main(): Promise<void> {
   const indexer = new Indexer(config, db, health);
 
   function shutdown(signal: string): void {
-    console.log(`\nReceived ${signal}, shutting down…`);
+    logger.info("shutting down", { signal });
     indexer.stop();
     health?.stop();
     db.close();
@@ -133,7 +135,22 @@ if (subcommand === "query") {
   // Default: start the indexer (also handles explicit "start", no subcommand,
   // or `--dry-run`)
   main().catch((err) => {
-    console.error("Fatal:", err);
+    // The logger may not exist yet if config loading failed, so fall back to
+    // stderr in that case.
+    let logger;
+    try {
+      logger = createLogger({ json: loadConfig().logJson });
+    } catch {
+      logger = undefined;
+    }
+    if (logger) {
+      logger.error("fatal error", {
+        error: err instanceof Error ? err.message : String(err),
+        stack: err instanceof Error ? err.stack : undefined,
+      });
+    } else {
+      console.error("Fatal:", err);
+    }
     process.exit(1);
   });
 }
